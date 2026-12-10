@@ -1,14 +1,16 @@
-apiVersion:   v1
+apiVersion: v1
 kind: Service
 metadata:
-  name: vot-front-service
+  name: vote-front-service
   namespace: vote
+  labels:
+    app: vote-front
 spec:
   type: NodePort
-  ports:
-    - targetPort: 80
-      port: 80
-      nodePort: 31000
   selector:
-    app: vot-front 
-  type: NodePort
+    app: vote-front
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 31000

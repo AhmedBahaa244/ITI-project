@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: result
   namespace: vote
-  labels: 
+  labels:
     app: result
 spec:
   replicas: 2
@@ -12,20 +12,35 @@ spec:
       app: result
   template:
     metadata:
-      name: result
       labels:
         app: result
     spec:
       containers:
-      - name: result 
-        image: docker/example-voting-app-result
-        ports:
-          - containerPort: 80
-        resources:
-          requests:
-            memory: "64Mi"
-            cpu: 0.1
-          limits:
-            memory: "128Mi"
-            cpu: 0.3
-
+        - name: result
+          image: dockersamples/examplevotingapp_result@sha256:06c50992ab258e1d83406784040842bb920f6938eabac19261e7ec634f878935
+          ports:
+            - name: http
+              containerPort: 80
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "100m"
+            limits:
+              memory: "128Mi"
+              cpu: "300m"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3

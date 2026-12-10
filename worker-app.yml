@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: worker-vote
   namespace: vote
-  labels: 
+  labels:
     app: worker-vote
 spec:
   replicas: 1
@@ -12,18 +12,40 @@ spec:
       app: worker-vote
   template:
     metadata:
-      name: worker-vote
       labels:
         app: worker-vote
     spec:
       containers:
-      - name: worker-vote
-        image: docker/example-voting-app-worker
-        resources:
-          requests:
-            memory: "128Mi"
-            cpu: 0.2
-          limits:
-            memory: "256Mi"
-            cpu: 0.5
-
+        - name: worker-vote
+          image: dockersamples/examplevotingapp_worker@sha256:c8a8571065479c12567e8e440836e543d185c678cd4781a32b100f71e8f39c86
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "200m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+          # The worker serves no port and the image ships no health tool, so
+          # this checks that PID 1 is still a live process. It proves the
+          # container has not died or become a zombie; it does not prove the
+          # worker is keeping up with votes.
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - "grep -qE '^State:[[:space:]]+[RS]' /proc/1/status"
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - "grep -qE '^State:[[:space:]]+[RS]' /proc/1/status"
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
