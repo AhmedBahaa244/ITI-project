@@ -112,7 +112,8 @@ Done without a cluster:
 - **Schema:** `kubeconform -strict -kubernetes-version 1.31.0` against all 12 manifests: 12 valid, 0
   invalid, 0 errors. Strict mode rejects fields the API server would ignore.
 - **No duplicate keys:** every file was parsed with a loader that fails on a repeated key, which is
-  what made the original four Service files fail to apply. The duplicates are gone.
+  the first thing a Kubernetes client rejects a YAML file for. The duplicates in the four original
+  Service files are gone.
 - **Cross-references:** a script checks that each Service selector matches exactly one Deployment,
   that every named `targetPort` exists as a named `containerPort` on that Deployment, that the
   volume references an existing PersistentVolumeClaim, that the `secretKeyRef` name and key match
