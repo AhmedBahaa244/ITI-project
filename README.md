@@ -1,91 +1,162 @@
 # ITI-Project - Kubernetes manifests for the Docker voting app
 
-A follow-along exercise from the ITI Cloud Architecture training (July 2025): the Kubernetes
-manifests for Docker's own [example-voting-app](https://github.com/docker/example-voting-app),
-written by hand for a local cluster.
+Kubernetes manifests for Docker's [example-voting-app](https://github.com/dockersamples/example-voting-app):
+a vote page, a result page, a worker, Redis and Postgres, running in a `vote` namespace. Written
+during the ITI Cloud Architecture training (July 2025) and rebuilt afterwards so the pieces actually
+connect to each other.
 
-**Status: a learning exercise, not a working deployment.** The application images are Docker's, not
-mine. What is mine is the Kubernetes configuration below. The manifests describe the topology, but
-they are not wired end to end (see [Known gaps](#known-gaps)), and nothing here is running.
+**Status: written and validated, not yet run on a cluster.** Every manifest here passes a schema
+check and the cross-references between Services, Deployments, the volume and the Secret resolve.
+What has not happened is `kubectl apply` against a live cluster, so nothing in this README claims
+the app has served a vote. The "What is verified" section lists exactly what was checked and what
+was not.
+
+## How the pieces fit
+
+```mermaid
+flowchart LR
+  browser["Browser"] -->|"NodePort 31000"| vote["vote-front<br/>2 replicas"]
+  browser -->|"NodePort 31001"| result["result<br/>2 replicas"]
+  vote -->|"redis:6379"| redis["redis<br/>1 replica"]
+  worker["worker-vote<br/>1 replica"] -->|"redis:6379"| redis
+  worker -->|"db:5432"| db["postgres<br/>1 replica<br/>1Gi PVC"]
+  result -->|"db:5432"| db
+```
+
+The vote page writes to Redis. The worker reads each vote from Redis and writes it to Postgres. The
+result page reads the totals from Postgres. Redis and Postgres are reachable only inside the
+cluster; the two web front ends are exposed with NodePorts.
+
+## What is mine and what is Docker's
+
+The application images are Docker's published sample images: `dockersamples/examplevotingapp_vote`,
+`_result` and `_worker`. I did not write that application.
+
+What I configured is the Kubernetes side: the five Deployments with their replica counts, resource
+requests and limits and health probes, the two ClusterIP Services for the backends, the two NodePort
+Services for the front ends, the PersistentVolumeClaim for Postgres, the ResourceQuota and the
+namespace.
 
 ## What is in this repository
 
 | File | Object | What it defines |
 |---|---|---|
 | `namespace-definition.yml` | `Namespace/vote` | The namespace everything else is created in |
-| `postgresql.yml` | `Deployment/postgres` | Postgres, 1 replica, CPU and memory requests and limits, password read from the `postgres-secret` Secret |
-| `redis.yml` | `Deployment/redis` | Redis, 1 replica, CPU and memory requests and limits |
-| `voting.yml` | `Deployment/vot-front` | Vote front end, 2 replicas |
-| `result.yml` | `Deployment/result` | Result front end, 2 replicas |
-| `worker-app.yml` | `Deployment/worker-vote` | Worker, 1 replica |
-| `cluster-postgres.yml` | `Service/db-service` | ClusterIP on port 5432 |
-| `cluster-redis.yml` | `Service/redis-service` | ClusterIP on port 6379 |
-| `nodeport-voting.yml` | `Service/vot-front-service` | NodePort 31000 for the vote page |
-| `nodeport-result.yml` | `Service/result-service` | NodePort 31001 for the result page |
-| `quota.yml` | `ResourceQuota/quota-vote` | Caps 2 CPU and 2Gi of requests, 4 CPU and 4Gi of limits, 15 pods |
-
-What I configured myself is the Kubernetes side: the five Deployments with their replica counts and
-resource requests and limits, the two ClusterIP Services for the backends, the two NodePort Services
-for the web front ends, the namespace and the ResourceQuota. The application images
-(`docker/example-voting-app-vote`, `-result`, `-worker`, plus `postgres` and `redis`) are Docker's
-sample images, and I did not write that application.
+| `postgres-pvc.yml` | `PersistentVolumeClaim/postgres-data` | 1Gi, ReadWriteOnce, for the Postgres data directory |
+| `postgresql.yml` | `Deployment/postgres` | Postgres 17, 1 replica, password from a Secret, data on the claim, `pg_isready` probes |
+| `redis.yml` | `Deployment/redis` | Redis 7.4, 1 replica, `redis-cli ping` probes |
+| `voting.yml` | `Deployment/vote-front` | The vote page, 2 replicas, HTTP probes on `/` |
+| `result.yml` | `Deployment/result` | The result page, 2 replicas, HTTP probes on `/` |
+| `worker-app.yml` | `Deployment/worker-vote` | The worker, 1 replica, process-level probes |
+| `cluster-postgres.yml` | `Service/db` | ClusterIP on 5432, the name the images connect to |
+| `cluster-redis.yml` | `Service/redis` | ClusterIP on 6379 |
+| `nodeport-voting.yml` | `Service/vote-front-service` | NodePort 31000 to the vote page |
+| `nodeport-result.yml` | `Service/result-service` | NodePort 31001 to the result page |
+| `quota.yml` | `ResourceQuota/quota-vote` | Caps the `vote` namespace at 2 CPU / 2Gi of requests, 4 CPU / 4Gi of limits and 10 pods |
 
 ## How to apply it
+
+The order matters: the Secret and the claim have to exist before the pods that use them.
 
 ```bash
 kubectl apply -f namespace-definition.yml
 
-# create the database password as a Secret; do not commit a password to the repository
+# The database password. It has to be the value the app images expect; see below.
 kubectl create secret generic postgres-secret -n vote \
-  --from-literal=POSTGRES_PASSWORD='choose-a-password'
+  --from-literal=POSTGRES_PASSWORD=postgres
 
-kubectl apply -f postgresql.yml -f redis.yml -f voting.yml -f result.yml -f worker-app.yml
-kubectl apply -f cluster-postgres.yml -f cluster-redis.yml \
-              -f nodeport-voting.yml -f nodeport-result.yml
+kubectl apply -f postgres-pvc.yml
+kubectl apply -f postgresql.yml -f redis.yml
+kubectl apply -f cluster-postgres.yml -f cluster-redis.yml
+kubectl apply -f voting.yml -f result.yml -f worker-app.yml
+kubectl apply -f nodeport-voting.yml -f nodeport-result.yml
 kubectl apply -f quota.yml
 
-kubectl get all -n vote
+kubectl get all,pvc,quota -n vote
 ```
 
-The two web front ends are exposed as NodePorts: the vote page on `http://<node-ip>:31000` and the
-result page on `http://<node-ip>:31001`.
+Then open `http://<node-ip>:31000` for the vote page and `http://<node-ip>:31001` for the results.
 
-## The database password
+The claim uses the cluster's default StorageClass. On a cluster with no default StorageClass the
+claim stays `Pending` and Postgres never starts; in that case set `storageClassName` in
+`postgres-pvc.yml` to a class that exists.
 
-`postgresql.yml` used to set `POSTGRES_PASSWORD` to a literal value inside the manifest, in a public
-repository. It now reads the value from a Secret called `postgres-secret` in the `vote` namespace,
-created with the command above. No password is committed in this repository.
+## The database password, and why it is `postgres`
 
-Removing it from the file does not undo the exposure: the old value is still in this repository's
-git history. It was a throwaway value for a local lab, but if it was ever reused anywhere that
-matters, treat it as exposed and change it there.
+The published sample images do not read the database connection from the environment. They contain
+it:
 
-## Known gaps
+- the result page connects to `postgres://postgres:postgres@db/postgres`,
+- the worker connects to `Server=db;Username=postgres;Password=postgres;`,
+- the vote page and the worker reach Redis at the hostname `redis`.
 
-- **The application is not wired to this database.** The vote, worker and result containers get no
-  database connection settings, and the Postgres Service is named `db-service`. Docker's sample
-  images expect a host called `db` and the `postgres` superuser, so as committed the front ends and
-  the worker will not reach this database. Making them work means adding the connection environment
-  variables and matching the credentials on both sides.
-- **Postgres has no persistent volume.** It runs as a Deployment with no PVC, so its data is lost
-  whenever the pod is recreated.
-- **No probes.** None of the five Deployments has a readiness or liveness probe.
-- **The ResourceQuota has no namespace**, so it is created in `default` and does not limit the
-  `vote` namespace at all.
-- **Images are unpinned.** No image carries a version tag, so every pull takes `latest`.
-- **No Ingress.** The two web front ends are exposed with NodePorts rather than through an Ingress.
-- **Each Service file sets `type:` twice**, once near the top of `spec` and once at the bottom. It
-  should be one line, and a parser that rejects duplicate keys stops on these files.
-- **The name `vot-front` is missing an "e"** in the Deployment, the Service and their selectors. It
-  is consistent, so it works, but it is a typo in three places.
+So three things are fixed by the images and cannot be changed from a manifest: the database Service
+has to be named `db`, the user has to be `postgres`, and the password has to be `postgres`. That is
+why the command above passes `postgres`, and why the Service is called `db` rather than something
+more descriptive.
+
+The password still lives in a Secret rather than in the manifest, so no credential is committed
+here, and the Postgres Deployment reads it with `secretKeyRef`. It is worth being clear about what
+that buys: it keeps the value out of the repository and out of `kubectl apply` output. It does not
+make this a strong password. Making the password configurable means building images from the app
+source with the connection string read from the environment.
+
+The old version of this repository had the password written into `postgresql.yml` in plain text.
+That value is still in the git history; it was a throwaway for a local lab, but if it was ever
+reused anywhere real, change it there.
+
+## What is verified, and how
+
+Done without a cluster:
+
+- **Schema:** `kubeconform -strict -kubernetes-version 1.31.0` against all 12 manifests: 12 valid, 0
+  invalid, 0 errors. Strict mode rejects fields the API server would ignore.
+- **No duplicate keys:** every file was parsed with a loader that fails on a repeated key, which is
+  what made the original four Service files fail to apply. The duplicates are gone.
+- **Cross-references:** a script checks that each Service selector matches exactly one Deployment,
+  that every named `targetPort` exists as a named `containerPort` on that Deployment, that the
+  volume references an existing PersistentVolumeClaim, that the `secretKeyRef` name and key match
+  what the apply steps create, that no password appears as a literal, that both NodePorts are unique
+  and in range, and that the seven pods' requests and limits fit under the ResourceQuota
+  (1.3 CPU and 768Mi requested, 3.2 CPU and 1.5Gi limited, against a 2 / 2Gi and 4 / 4Gi cap).
+- **Probe commands exist in the images:** `pg_isready` and `redis-cli` were found in the published
+  layers of `postgres:17-alpine` and `redis:7.4-alpine`, and `/bin/sh` and `/bin/grep` in the base
+  layer of the worker image. A probe that calls a binary the image does not have would fail forever.
+- **Images resolve:** `postgres:17-alpine` and `redis:7.4-alpine` both exist on Docker Hub, and the
+  three sample images are pinned by digest.
+
+Not verified:
+
+- **Nothing has been applied to a cluster.** No pod has started, no vote has been cast, no page has
+  been served. The first `kubectl apply` is still the real test.
+- **Probe behaviour under a kubelet** is untested. The commands are correct and the binaries exist,
+  but the timings (`initialDelaySeconds`, thresholds) have not been tuned against a real start-up.
+- **The worker probe is weak by nature.** The worker serves no port and its image ships no health
+  tool, so its probe only checks that PID 1 is a live process. It catches a crashed or wedged
+  container; it does not tell you whether the worker is keeping up with votes.
+
+## Known limitations
+
+- Postgres is a single replica with a ReadWriteOnce claim and `strategy: Recreate`, so a restart
+  means a short outage. It is not highly available, by design for a lab.
+- No Ingress: the two front ends are exposed with NodePorts, which is fine on a local cluster and
+  not how you would expose them in production.
+- The containers run as the images' default users. No `securityContext`, no read-only root
+  filesystem, and no NetworkPolicy restricting which pods may reach the database.
+- No HorizontalPodAutoscaler and no PodDisruptionBudget.
+- The sample images are Docker's 2024 builds. They are pinned so they will not drift, but they are
+  not maintained by me.
 
 ## What I would do next
 
-1. Make it actually run end to end: add the database connection environment variables to the vote,
-   worker and result Deployments, match them to the Postgres Service and credentials, then check
-   that a vote cast appears on the result page.
-2. Move Postgres to a StatefulSet with a PersistentVolumeClaim.
-3. Add readiness and liveness probes to the five Deployments.
-4. Set the namespace on the ResourceQuota and confirm with `kubectl describe quota -n vote`.
-5. Pin the image tags, remove the duplicate `type:` keys and fix the `vot-front` typo.
-6. Put an Ingress in front of the two front ends instead of two NodePorts.
+1. Apply it to a real cluster (kind or a small managed one) and record the output: pods running, a
+   vote cast, the result page updating, and a pod deleted and recreated with its data still there.
+2. Add an Ingress in front of the two NodePort Services.
+3. Add a `securityContext` (non-root, read-only root, no privilege escalation) once I have checked
+   each image still starts with it.
+4. Add NetworkPolicies so only the worker and the result page can reach Postgres.
+5. Tune the probes against the real start-up times measured in step 1.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
