@@ -2,7 +2,7 @@
 
 A follow-along exercise from the ITI Cloud Architecture training (July 2025): the Kubernetes
 manifests for Docker's own [example-voting-app](https://github.com/docker/example-voting-app),
-written by hand and applied to a local cluster.
+written by hand for a local cluster.
 
 **Status: a learning exercise, not a working deployment.** The application images are Docker's, not
 mine. What is mine is the Kubernetes configuration below. The manifests describe the topology, but
