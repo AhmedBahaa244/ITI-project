@@ -34,5 +34,8 @@ spec:
         - name: POSTGRES_USER
           value: vote_user
         - name: POSTGRES_PASSWORD
-          value: secretpassword
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_PASSWORD
 
