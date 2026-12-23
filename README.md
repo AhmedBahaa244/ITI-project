@@ -180,6 +180,22 @@ Not verified:
   tool, so its probe only checks that PID 1 is a live process. It catches a crashed or wedged
   container; it does not tell you whether the worker is keeping up with votes.
 
+## When the first apply goes wrong
+
+The five things that actually stop this stack on a fresh cluster, and what each
+one means. None of them is a bug in the manifests; they are the assumptions the
+manifests make, made visible.
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| The postgres pod stays `Pending` with `pod has unbound immediate PersistentVolumeClaims` | the cluster has no default StorageClass, so the 1Gi claim is never bound | set `storageClassName` in `postgres-pvc.yml` to a class that exists, or install a provisioner |
+| The postgres pod is in `CreateContainerConfigError` | the `postgres-secret` Secret does not exist yet, and the pod reads `POSTGRES_PASSWORD` from it | run the `kubectl create secret` step before the Deployments, in the order above |
+| `Error from server (Forbidden): exceeded quota: quota-vote, requested: pods=1` | the namespace is at its 10-pod cap, usually because pods from an earlier apply are still there | `kubectl get pods -n vote` and delete what is left over |
+| A pod is refused for CPU or memory | the quota allows 2 CPU and 2Gi of requests; the seven pods in this repository request 1.3 CPU and 768Mi, so a second copy of the stack or a scaled-up Deployment crosses the line | scale back down, or raise `requests` in `quota.yml` and re-apply it |
+| `ImagePullBackOff` on the vote, result or worker pods | the node cannot pull the digest: a registry rate limit, or an arm64 node and an amd64-only digest | `docker manifest inspect` the image, and run the cluster on amd64 if the digest is amd64-only |
+| The result page shows no votes after voting | the worker has not written yet, or it cannot reach `db` | `kubectl logs -n vote deploy/worker-vote`, then check that the Service is still named `db` |
+| The vote page does not load at `http://<node-ip>:31000` on kind | kind does not forward node ports without `extraPortMappings` at cluster creation | use the port-forward commands above |
+
 ## Known limitations
 
 - Postgres is a single replica with a ReadWriteOnce claim and `strategy: Recreate`, so a restart
