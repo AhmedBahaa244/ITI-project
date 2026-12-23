@@ -81,6 +81,50 @@ The claim uses the cluster's default StorageClass. On a cluster with no default 
 claim stays `Pending` and Postgres never starts; in that case set `storageClassName` in
 `postgres-pvc.yml` to a class that exists.
 
+### On a local cluster with kind
+
+A three-node cluster is not needed for this stack; one node is enough to see the
+pieces connect. These are the commands, in the order that works:
+
+```bash
+kind create cluster --name vote-lab
+kubectl config use-context kind-vote-lab
+```
+
+Then the apply steps above, in the same order, from this directory. Wait for the
+Deployments to become available instead of watching `kubectl get pods` by hand:
+
+```bash
+kubectl wait --for=condition=available --timeout=300s -n vote deployment --all
+kubectl get pods,svc,pvc,quota -n vote
+```
+
+kind does not publish node ports to your machine unless the cluster was created
+with `extraPortMappings`, so the NodePort Services are reachable inside the
+cluster but not at `http://localhost:31000`. Reach the pages with a port-forward
+instead:
+
+```bash
+kubectl -n vote port-forward svc/vote-front-service 8080:80 &
+kubectl -n vote port-forward svc/result-service 8081:80 &
+# http://localhost:8080 for the vote page, http://localhost:8081 for the results
+```
+
+Cast a vote on 8080, then reload 8081: the count comes back through the worker
+and Postgres, which is the whole path in one action.
+
+When you are done:
+
+```bash
+kind delete cluster --name vote-lab
+```
+
+Two things to know before you start. The three sample images are pinned by
+digest, so check that the digest resolves for your machine's architecture with
+`docker manifest inspect <image>@<digest>` if you are on arm64; the digests in
+these manifests were resolved on amd64. And on a cluster with no default
+StorageClass the Postgres claim stays `Pending`, as the note above says.
+
 ## The database password, and why it is `postgres`
 
 The published sample images do not read the database connection from the environment. They contain
